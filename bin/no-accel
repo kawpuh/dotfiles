@@ -6,4 +6,6 @@ if [ $out1 ]; then
     out2=$(xinput list-props $out1 | grep -oP "$regex2")
     echo "xinput set-prop $out1 $out2 0, -1"
     xinput set-prop $out1 $out2 0, -1
+    # flat profile: multiplier = 1 + speed, so 1.0 = 2x
+    xinput set-prop $out1 "libinput Accel Speed" 1.0
 fi
