@@ -87,22 +87,14 @@ export OPENSSL_CONF=/etc/ssl/
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 export NODE_OPTIONS=--openssl-legacy-provider
 
-# plugins
-# First antigen check with additional path
-if [ -f /usr/share/zsh/share/antigen.zsh ]; then
-    source /usr/share/zsh/share/antigen.zsh
-elif [ -f /usr/local/share/zsh/share/antigen.zsh ]; then
-    source /usr/local/share/zsh/share/antigen.zsh
-elif [ -f /home/ethan/.config/zsh/antigen.zsh ]; then
-    source /home/ethan/.config/zsh/antigen.zsh
+# plugins (formerly via antigen; sourced directly -- antigen's cache also ran a
+# second full compinit on first prompt). Update with: git -C <bundle dir> pull
+_bundles=$HOME/.antigen/bundles
+if [[ -d $_bundles ]]; then
+    source $_bundles/zsh-vi-more/evil-registers/evil-registers.plugin.zsh
+    # zsh-completions' fpath entry is added in .zshrc before compinit.
 fi
-
-# Only run antigen commands if antigen was successfully sourced
-if type antigen > /dev/null; then
-    antigen bundle zsh-vi-more/evil-registers
-    antigen bundle zsh-users/zsh-completions
-    antigen apply
-fi
+unset _bundles
 
 # Local config check
 [[ -f $HOME/.config/local.zsh ]] && source $HOME/.config/local.zsh
@@ -126,4 +118,3 @@ if [ -f /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.z
 elif [ -f /usr/local/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]; then
     source /usr/local/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 fi 2>/dev/null
-source /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh 2>/dev/null

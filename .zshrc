@@ -5,9 +5,8 @@ if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]
   source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
 fi
 
-# Enable colors and change prompt:
+# Enable colors (prompt comes from p10k; promptinit not needed)
 autoload -U colors && colors
-autoload -U promptinit; promptinit
 setopt autocd
 
 # History in cache directory:
@@ -19,14 +18,24 @@ setopt INC_APPEND_HISTORY
 export HISTTIMEFORMAT="[%F %T] "
 setopt EXTENDED_HISTORY
 
-# FAST COMPINIT
-autoload -Uz compinit
-if [[ -n ${ZDOTDIR:-$HOME}/.zcompdump(#qN.mh+24) ]]; then
-  compinit -C
-else
-  compinit
-  { compinit; touch ~/.zcompdump } &!
+# skip p10k's `who`-based ssh detection (~13ms) when clearly not over ssh
+if [[ -z $SSH_CLIENT$SSH_TTY$SSH_CONNECTION ]]; then
+  typeset -gx P9K_SSH=0 _P9K_SSH_TTY=$TTY
 fi
+
+# FAST COMPINIT: full (audited) rebuild at most once a day, cached otherwise
+fpath+=(~/.antigen/bundles/zsh-users/zsh-completions/src)
+autoload -Uz compinit
+() {
+  setopt localoptions extendedglob
+  local zcd=${ZDOTDIR:-$HOME}/.zcompdump
+  if [[ -f $zcd && -z $zcd(#qN.mh+24) ]]; then
+    compinit -C -d $zcd
+  else
+    compinit -d $zcd && touch $zcd
+    { zcompile $zcd } &!
+  fi
+}
 zstyle ':completion:*' use-cache on
 zstyle ':completion:*' cache-path ~/.zsh/cache
 
