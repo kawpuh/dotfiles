@@ -1,5 +1,6 @@
 shell-integration = zsh
 background-opacity = 0.98
+gtk-single-instance = true
 window-decoration = false
 # theme = dark:GruvboxDarkHard,light:GruvboxLightHard
 theme = dark:Catppuccin Mocha,light:Catppuccin Latte

@@ -162,7 +162,7 @@ keys = [
   Key([MOD], "u", lazy.window.bring_to_front()),
   Key([MOD], "w", lazy.window.kill()),
   Key([MOD], "comma", lazy.spawn("zathura")),
-  Key([MOD], "Return", lazy.spawn("ghostty --working-directory=home")),
+  Key([MOD], "Return", lazy.spawn("ghostty")),
   Key([MOD], "Space", lazy.function(goto_next_unhidden_group)),
   Key([MOD], "Tab", lazy.screen.toggle_group()),
   Key([MOD, "Shift"], "f", lazy.function(toggle_bar_and_fullscreen)),
