@@ -26,7 +26,8 @@ echo "$UNCLUTTER_PID" > "$PIDFILE"
 trap "kill $UNCLUTTER_PID 2>/dev/null; rm -f $PIDFILE" EXIT
 
 # Show tray icon with yad
+# --image: tray icon; --text: tooltip; --menu: Quit exits yad (trap kills unclutter)
 yad --notification \
-    --image="input-mouse" \  # Icon for the tray (change if desired)
-    --text="Unclutter is running. Right-click to quit." \  # Tooltip text
-    --menu="Quit|quit|gtk-quit"  # Menu: Quit exits yad (trap handles killing unclutter)
+    --image="input-mouse" \
+    --text="Unclutter is running. Right-click to quit." \
+    --menu="Quit!quit!application-exit"
