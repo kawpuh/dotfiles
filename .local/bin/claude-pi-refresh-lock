@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Wrapper used by pi (PI_CLAUDE_CODE_COMMAND in ~/.zshrc) around Claude Code.
+#
+# Fix for concurrent OAuth refresh wipes (2026-11-08): pi launches many claude
+# processes at once. If the access token is expired they all refresh with the
+# same single-use refresh token; the loser gets 400 invalid_grant and blanks
+# ~/.claude/.credentials.json. So: if expiring within 5 min, take a lock,
+# re-check, and let exactly one process do the refresh.
+# Refresh events (rare) are logged to ~/.claude/pi-refresh.log.
+
+REAL=/home/ethan/.local/bin/claude
+CRED="$HOME/.claude/.credentials.json"
+LOCK="$HOME/.claude/.refresh.lock"
+STAMP="$HOME/.claude/.last-refresh-attempt"
+LOG="$HOME/.claude/pi-refresh.log"
+
+exp_ms() { jq -r '.claudeAiOauth.expiresAt // 0' "$CRED" 2>/dev/null || echo 0; }
+needs_refresh() { (( $(exp_ms) < ($(date +%s) + 300) * 1000 )); }
+log() { echo "$(date -Is) pid=$$ $*" >>"$LOG"; }
+
+if ! [[ $1 == auth && $2 == login ]] && needs_refresh; then
+  exec 9>"$LOCK"
+  if flock -w 120 9; then
+    # Re-check: whoever held the lock before us may have refreshed already.
+    # Also skip if an attempt failed <30s ago (e.g. network down).
+    last=$(stat -c %Y "$STAMP" 2>/dev/null || echo 0)
+    if needs_refresh && (( $(date +%s) - last > 30 )); then
+      touch "$STAMP"
+      "$REAL" auth status >/dev/null 2>&1
+      # auth status may not refresh; a print run does (at startup).
+      needs_refresh && "$REAL" -p ok --model haiku >/dev/null 2>&1 </dev/null
+      if needs_refresh; then log "refresh FAILED"; else log "refresh ok"; fi
+    fi
+    flock -u 9
+  else
+    log "lock-timeout"
+  fi
+  exec 9>&-
+fi
+
+exec "$REAL" "$@"
