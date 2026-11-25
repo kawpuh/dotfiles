@@ -153,3 +153,7 @@ source /usr/share/zsh-theme-powerlevel10k/powerlevel10k.zsh-theme
 
 # Created by `pipx` on 2025-06-06 01:32:35
 export PATH="$PATH:/home/ethan/.local/bin"
+
+# Serialize Claude Code OAuth refreshes across pi's parallel claude processes
+# (prevents concurrent-refresh credential wipes). Refresh log: ~/.claude/pi-refresh.log
+export PI_CLAUDE_CODE_COMMAND=/home/ethan/.local/bin/claude-pi-refresh-lock
