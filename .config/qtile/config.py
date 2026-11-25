@@ -90,6 +90,15 @@ def swap_screens(qtile):
   qtile.screens[0].bottom.show(shown[1])
   qtile.screens[1].bottom.show(shown[0])
 
+def unminimize_group(qtile):
+  # Rescue windows (e.g. games) stuck minimized/unmapped in the current group
+  for w in qtile.current_group.windows:
+    if w.minimized:
+      w.minimized = False
+    w.unhide()
+  if qtile.current_group.windows:
+    qtile.current_group.focus(qtile.current_group.windows[-1])
+
 def toggle_bar_and_fullscreen(qtile):
   bar = qtile.current_screen.bottom
   if bar.is_show():
@@ -160,9 +169,10 @@ keys = [
   Key([MOD], "s", lazy.function(swap_screens)),
   Key([MOD], "t", lazy.function(goto_next_empty_group)),
   Key([MOD], "u", lazy.window.bring_to_front()),
+  Key([MOD, "Shift"], "u", lazy.function(unminimize_group)),
   Key([MOD], "w", lazy.window.kill()),
   Key([MOD], "comma", lazy.spawn("zathura")),
-  Key([MOD], "Return", lazy.spawn("ghostty")),
+  Key([MOD], "Return", lazy.spawn("ghostty +new-window")),
   Key([MOD], "Space", lazy.function(goto_next_unhidden_group)),
   Key([MOD], "Tab", lazy.screen.toggle_group()),
   Key([MOD, "Shift"], "f", lazy.function(toggle_bar_and_fullscreen)),
@@ -331,7 +341,9 @@ follow_mouse_focus = True
 bring_front_click = False
 cursor_warp = True
 auto_fullscreen = True
-auto_minimize = True
+# False: auto-minimizing fullscreen games on group switch makes Wine/Proton
+# games (e.g. Overwatch) iconify and sometimes never come back.
+auto_minimize = False
 focus_on_window_activation = "never"
 reconfigure_screens = False
 
