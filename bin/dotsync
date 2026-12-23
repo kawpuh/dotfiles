@@ -1,24 +1,39 @@
 #!/usr/bin/env bash
-# Reconcile dotfiles whose hard link to the repo has broken (editors that save
-# by rename, git checkouts, etc. replace the inode on one side).
+# Keep $HOME and the dotfiles repo in step, in both directions. Files are hard
+# links, which break when an editor saves by rename or git rewrites a file.
 #
-#   dotsync [status]          list files whose home copy isn't linked to the repo
-#   dotsync diff [file...]    diff repo -> home for drifted files
-#   dotsync local <file...>   keep the home version: copy it into the repo, relink
-#   dotsync repo <file...>    keep the repo version: relink home (old copy backed up)
-#   dotsync relink            relink files whose contents already match
+#   dotsync [status]            list drifted files and what sync would do
+#   dotsync sync [-n]           reconcile everything that is unambiguous (-n: dry run)
+#   dotsync pull                git pull --ff-only, then sync
+#   dotsync add <file...>       start tracking files from $HOME
+#   dotsync diff [file...]      diff repo -> home for drifted files
+#   dotsync local <file...>     keep the home version: copy it into the repo, relink
+#   dotsync repo <file...>      keep the repo version: relink home
+#   dotsync repo --all          keep the repo version of every drifted file
+#
+# sync compares both sides with the version they last shared. If only one side
+# changed, it wins; if both did, they are merged. Overlapping edits, or files
+# with no known shared version, are left alone for you to settle with local/repo.
+# Replaced home files are backed up. sync never commits or pushes.
 #
 # Files are repo-relative paths (e.g. .config/config.zsh) or paths under $HOME.
+#
+# New machine: git clone <repo> ~/dotfiles && ~/dotfiles/bin/dotsync sync
 
 set -euo pipefail
 
 DOTFILES=${DOTFILES:-$HOME/dotfiles}
 BACKUP_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/dotsync
+BASE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/dotsync/base  # last shared versions
+STAMP=$(date +%Y%m%d-%H%M%S)
+START_DIR=$PWD
 cd "$DOTFILES"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
 
 tracked() {
     git ls-files -z | while IFS= read -r -d '' f; do
-        case $f in README.md|install|installsh) continue ;; esac
+        case $f in README.md|.gitignore) continue ;; esac
         printf '%s\n' "$f"
     done
 }
@@ -36,7 +51,7 @@ state() {
 # Accept "~/.xprofile", "/home/me/.xprofile", or ".xprofile".
 normalize() {
     local p=$1
-    [[ $p == /* ]] || [[ -e $DOTFILES/$p ]] || p=$PWD/$p
+    [[ $p == /* ]] || [[ -e $DOTFILES/$p ]] || p=$START_DIR/$p
     p=${p#"$HOME"/}
     p=${p#dotfiles/}
     if ! git ls-files --error-unmatch -- "$p" >/dev/null 2>&1; then
@@ -52,24 +67,137 @@ drifted() {
     done
 }
 
+save_base() {
+    cmp -s "$1" "$BASE_DIR/$1" && return
+    mkdir -p "$(dirname "$BASE_DIR/$1")"
+    cp "$1" "$BASE_DIR/$1"
+}
+
 link_home() {
     mkdir -p "$(dirname "$HOME/$1")"
     ln -f "$1" "$HOME/$1"
+    save_base "$1"
+}
+
+backup_home() {
+    [[ -e $HOME/$1 ]] || return 0
+    local b=$BACKUP_DIR/$STAMP/$1
+    mkdir -p "$(dirname "$b")"
+    cp -p "$HOME/$1" "$b"
+    echo "backed up home copy to $b"
+}
+
+# Replace a repo file by rename, so a running script (dotsync itself) is safe.
+take_home() {
+    cp -p "$HOME/$1" "$1.dotsync-tmp"
+    mv -f "$1.dotsync-tmp" "$1"
+    link_home "$1"
+}
+
+take_repo() {
+    backup_home "$1"
+    link_home "$1"
+}
+
+# Was the home copy ever a committed version of this file?
+in_history() {
+    local h
+    h=$(git hash-object --no-filters -- "$HOME/$1")
+    git log -m --full-history --format= --raw --no-abbrev -- "$1" >"$TMP/history"
+    awk -v h="$h" '$3 == h || $4 == h { found = 1 } END { exit !found }' "$TMP/history"
+}
+
+# Decide what to do with a file: ok, link, local, repo, merge, or conflict.
+# For merge, the result is left in $TMP/merged.
+plan() {
+    local f=$1 h=$HOME/$1 b=$BASE_DIR/$1
+    case $(state "$f") in
+        ok) echo ok; return ;;
+        missing|same) echo link; return ;;
+    esac
+    if [[ -e $b ]] && cmp -s "$f" "$b"; then echo local
+    elif { [[ -e $b ]] && cmp -s "$h" "$b"; } || in_history "$f"; then echo repo
+    elif [[ -e $b ]] && git merge-file -p "$f" "$b" "$h" >"$TMP/merged" 2>/dev/null; then echo merge
+    else echo conflict
+    fi
+}
+
+describe() {
+    case $1 in
+        link) echo "link       $2" ;;
+        local) echo "home->repo $2" ;;
+        repo) echo "repo->home $2" ;;
+        merge) echo "merge      $2  (both changed, no overlap)" ;;
+        conflict) echo "CONFLICT   $2  (see: dotsync diff, then dotsync local|repo)" ;;
+    esac
+}
+
+sync_all() {
+    local dry=$1 f p found=0 conflicts=0
+    tracked >"$TMP/tracked"
+    while IFS= read -r f; do
+        # Deleted from the working tree but not from the index: nothing to link.
+        [[ -e $f ]] || { echo "skipped (deleted in repo): $f"; continue; }
+        p=$(plan "$f")
+        if [[ $p == ok ]]; then
+            ((dry)) || save_base "$f"
+            continue
+        fi
+        found=1
+        describe "$p" "$f"
+        [[ $p == conflict ]] && conflicts=1
+        ((dry)) && continue
+        case $p in
+            link) link_home "$f" ;;
+            local) take_home "$f" ;;
+            repo) take_repo "$f" ;;
+            merge)
+                backup_home "$f"
+                cp -p "$f" "$f.dotsync-tmp"
+                cat "$TMP/merged" >"$f.dotsync-tmp"
+                mv -f "$f.dotsync-tmp" "$f"
+                link_home "$f"
+                ;;
+        esac
+    done <"$TMP/tracked"
+    ((found)) || echo "all dotfiles linked"
+    if ((!dry)) && [[ -n $(git status --short) ]]; then
+        echo "uncommitted changes in $DOTFILES:"
+        git status --short
+    fi
+    return "$conflicts"
 }
 
 cmd=${1:-status}
 shift || true
 
 case $cmd in
-    status)
-        found=0
-        while IFS= read -r f; do
-            s=$(state "$f")
-            [[ $s == ok ]] && continue
-            found=1
-            printf '%-8s %s\n' "$s" "$f"
-        done < <(tracked)
-        ((found)) || echo "all dotfiles linked"
+    status) sync_all 1 || true ;;
+    sync)
+        case ${1:-} in
+            '') sync_all 0 ;;
+            -n|--dry-run) sync_all 1 ;;
+            *) echo "usage: dotsync sync [-n]" >&2; exit 1 ;;
+        esac
+        ;;
+    pull)
+        git pull --ff-only
+        # Run the version just pulled.
+        exec "$DOTFILES/bin/dotsync" sync
+        ;;
+    add)
+        (($#)) || { echo "usage: dotsync add <file...>" >&2; exit 1; }
+        for a in "$@"; do
+            [[ $a == /* ]] || a=$START_DIR/$a
+            f=${a#"$HOME"/}
+            [[ $a == "$HOME"/* && -f $a && $a != "$DOTFILES"/* && /$f/ != */../* ]] ||
+                { echo "dotsync: $a is not a regular file under $HOME" >&2; exit 1; }
+            [[ ! -e $f ]] || { echo "dotsync: $f already exists in $DOTFILES" >&2; exit 1; }
+            mkdir -p "$(dirname "$f")"
+            take_home "$f"
+            git add -- "$f"
+            echo "added: $f"
+        done
         ;;
     diff)
         if (($#)); then files=(); for a in "$@"; do files+=("$(normalize "$a")"); done
@@ -85,38 +213,23 @@ case $cmd in
             f=$(normalize "$a")
             [[ -e $HOME/$f ]] || { echo "dotsync: no home copy of $f" >&2; exit 1; }
             [[ $(state "$f") == ok ]] && { echo "already linked: $f"; continue; }
-            cp -p "$HOME/$f" "$f"
-            link_home "$f"
+            take_home "$f"
             echo "took local: $f"
         done
         git status --short
         ;;
     repo)
-        (($#)) || { echo "usage: dotsync repo <file...>" >&2; exit 1; }
+        (($#)) || { echo "usage: dotsync repo <file...>|--all" >&2; exit 1; }
+        if [[ $1 == --all ]]; then mapfile -t files < <(drifted); set -- "${files[@]}"; fi
         for a in "$@"; do
             f=$(normalize "$a")
             [[ $(state "$f") == ok ]] && { echo "already linked: $f"; continue; }
-            if [[ -e $HOME/$f ]]; then
-                b=$BACKUP_DIR/$(date +%Y%m%d-%H%M%S)/$f
-                mkdir -p "$(dirname "$b")"
-                cp -p "$HOME/$f" "$b"
-                echo "backed up home copy to $b"
-            fi
-            link_home "$f"
+            take_repo "$f"
             echo "took repo: $f"
         done
         ;;
-    relink)
-        while IFS= read -r f; do
-            s=$(state "$f")
-            if [[ $s == same || $s == missing ]]; then
-                link_home "$f"
-                echo "relinked: $f"
-            fi
-        done < <(tracked)
-        ;;
     *)
-        sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
         exit 1
         ;;
 esac
