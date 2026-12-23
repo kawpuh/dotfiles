@@ -380,8 +380,6 @@ elif os.uname()[1] == 'deskbox':
       common_bar_prefix + common_bar_suffix, 48, **bar_settings), ),
   ]
 
-focus_on_window_activation = "never"
-
 dgroups_key_binder = None
 dgroups_app_rules = []  # type: List
 follow_mouse_focus = True
@@ -391,7 +389,17 @@ auto_fullscreen = True
 # False: auto-minimizing fullscreen games on group switch makes Wine/Proton
 # games (e.g. Overwatch) iconify and sometimes never come back.
 auto_minimize = False
-focus_on_window_activation = "never"
+# Only let browsers take focus when they ask for it (e.g. a link was opened)
+BROWSERS = {"qutebrowser", "chromium"}
+
+def focus_on_window_activation(window):
+  classes = {c.lower() for c in (window.get_wm_class() or [])}
+  if not classes & BROWSERS:
+    return False
+  # If it's already visible on another monitor, go there instead of swapping groups
+  if window.group and window.group.screen:
+    window.qtile.focus_screen(window.group.screen.index)
+  return True
 reconfigure_screens = False
 
 # IDK java UI toolkits mess up without it (e.g. android-studio)
